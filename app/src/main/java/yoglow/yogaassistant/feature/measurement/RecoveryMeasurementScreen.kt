@@ -98,7 +98,7 @@ fun RecoveryMeasurementScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Separate seated/still recovery capture (not measured during dynamic poses). Rest the phone on a stable stand with your face and upper chest evenly lit, sit quietly, and wait 30s for breathing and 12s for pulse.",
+                text = "Separate still check. Place your phone on a stable stand with even front lighting on your face and upper chest, sit quietly, and breathe naturally (30s minimum for breathing, 12s minimum for pulse).",
                 style = MaterialTheme.typography.bodyMedium,
             )
 
@@ -182,21 +182,31 @@ fun RecoveryMeasurementScreen(
                 ) {
                     Text("SDK Status: ${presageState.processingState}", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = presageState.validationHint?.let { "Presage guidance: $it" } ?: "Presage guidance: waiting for frames",
+                        text = presageState.validationHint?.let { "Presage guidance: $it" }
+                            ?: "Presage guidance: sit still in even front light and breathe naturally",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     if (presageState.errorMessage != null) {
                         Text(
-                            text = "Error (${presageState.errorCode}): ${presageState.errorMessage}",
+                            text = "Unavailable (${presageState.errorCode}): ${presageState.errorMessage}",
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        if (presageState.errorCode == "FRAME_RATE_TOO_LOW" ||
+                            presageState.errorCode == "SUSTAINED_LOW_FRAME_RATE"
+                        ) {
+                            Text(
+                                text = "Tip: Dim indoor light slows camera exposure below 25 FPS even on 60Hz phones. Face brighter front lighting and keep the phone steady.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
 
             VitalMetricCard(
-                title = "Breathing Rate (Primary • 30s window)",
+                title = "Breathing Rate (30s minimum window)",
                 displayState = presageState.breathing,
             )
 
@@ -214,13 +224,13 @@ fun RecoveryMeasurementScreen(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text("30s Rolling Breathing Average (Presage)", style = MaterialTheme.typography.titleSmall)
+                        Text("Rolling Breathing Average (App Heuristic)", style = MaterialTheme.typography.titleSmall)
                         Text(
                             "$avgBpm breaths/min • ${cycleSec}s per breath (~${halfSec}s in / ${halfSec}s out)",
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
-                            "Computed from ${avg.sampleCount} valid Presage samples (T = 60 / avg rate).",
+                            "Computed from ${avg.sampleCount} valid Presage emissions (T = 60 / avg rate). App heuristic only, not a clinical target.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -228,7 +238,7 @@ fun RecoveryMeasurementScreen(
             }
 
             VitalMetricCard(
-                title = "Pulse Rate (Secondary • 12s window)",
+                title = "Pulse Rate (12s minimum window)",
                 displayState = presageState.pulse,
             )
 
@@ -277,7 +287,13 @@ private fun VitalMetricCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
+            val stateLabel = when (displayState.validity) {
+                VitalValidity.COLLECTING -> "Collecting"
+                VitalValidity.VALID -> "Valid"
+                VitalValidity.STALE -> "Stale"
+                VitalValidity.UNAVAILABLE -> "Unavailable"
+            }
+            Text("$title • [$stateLabel]", style = MaterialTheme.typography.titleSmall)
 
             val valueText = when (displayState.validity) {
                 VitalValidity.VALID -> {
@@ -302,7 +318,13 @@ private fun VitalMetricCard(
                 )
             }
 
-            Text(displayState.statusReason, style = MaterialTheme.typography.bodyMedium)
+            val friendlyStatus = when (displayState.validity) {
+                VitalValidity.COLLECTING -> "Measuring. Stay still and breathe naturally. (${displayState.statusReason})"
+                VitalValidity.VALID -> "Measurement available (${displayState.statusReason})"
+                VitalValidity.STALE -> displayState.statusReason
+                VitalValidity.UNAVAILABLE -> "A reliable reading isn't available right now. (${displayState.statusReason})"
+            }
+            Text(friendlyStatus, style = MaterialTheme.typography.bodyMedium)
 
             val ageText = displayState.sampleAgeMs?.let { "${it / 1000}s ago" } ?: "--"
             Text(

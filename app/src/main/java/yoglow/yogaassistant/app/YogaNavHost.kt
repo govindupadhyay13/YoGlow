@@ -183,6 +183,7 @@ fun YogaNavHost(
             LiveSessionScreen(
                 uiState = uiState,
                 poseFrame = poseFrame,
+                cameraTelemetry = cameraTelemetry,
                 presageState = presageState,
                 voiceListeningState = voiceListeningState,
                 voiceEnabled = profile.voiceEnabled,

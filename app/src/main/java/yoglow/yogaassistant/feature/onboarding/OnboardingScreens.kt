@@ -77,14 +77,14 @@ fun WelcomeScreen(
                             modifier = Modifier.semantics { heading() },
                         )
                         Text(
-                            text = "Yoga & Mindful Breathing Assistant",
+                            text = "Your personal yoga instructor, powered by your phone",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
                 Text(
-                    text = "Calm, camera-guided movement across five foundational poses, with optional Presage SmartSpectra breathing and pulse checks.",
+                    text = "A video demonstrates a pose; YoGlow observes your practice across 11 standing, mat, and seated breathwork practices, with optional Presage SmartSpectra breathing and pulse insights.",
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Card(

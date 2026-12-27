@@ -118,7 +118,7 @@ fun CameraSetupScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Camera Setup") },
+                title = { Text("Camera Setup & Framing") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -137,12 +137,31 @@ fun CameraSetupScreen(
         ) {
             Text(
                 text = if (framingMode == FramingMode.SEATED_UPPER_BODY) {
-                    "Place your phone on a stable stand at eye-to-chest height while seated. Frame your face and upper chest clearly in even front lighting."
+                    "Place your phone on a stable surface. Move closer so your face and upper chest are in view."
                 } else {
-                    "Place your phone upright on a stable stand or solid surface at waist-to-chest height. Do not hold the phone during breathing measurements."
+                    "Place your phone on a stable surface. Step back until your full body is visible."
                 },
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.titleMedium,
             )
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("Camera distance & measurement windows", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = if (framingMode == FramingMode.SEATED_UPPER_BODY) {
+                            "Seated distance lets MediaPipe observe shoulder/torso alignment while giving Presage SmartSpectra a closer stationary face and upper-chest view (30s breathing window, 12s pulse window)."
+                        } else {
+                            "Full-body distance lets MediaPipe observe 2D joint alignment across your mat. Presage may be unavailable this far back, so an optional closer still recovery check is offered afterward."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
 
             if (!hasPermission) {
                 Card(
@@ -159,7 +178,7 @@ fun CameraSetupScreen(
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
-                            text = "Camera frames are analysed locally for pose geometry and, if enabled, Presage vitals. Camera-dependent guidance cannot run without permission.",
+                            text = "Camera frames are analysed locally for pose geometry and, if enabled, Presage measurements. Camera-dependent guidance cannot run without permission.",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -187,7 +206,7 @@ fun CameraSetupScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(340.dp),
+                        .height(330.dp),
                 ) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
@@ -207,16 +226,15 @@ fun CameraSetupScreen(
                         poseFrame = poseFrame,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    // Framing guide box (upper body for seated breathwork, full body for standing/mat)
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val stroke = Stroke(
                             width = 4f,
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f)),
                         )
                         val guideColor = if (framingCheck.allRequiredVisible) {
-                            Color(0xFF52B788)
+                            Color(0xFF2D6A4F)
                         } else {
-                            Color.White.copy(alpha = 0.8f)
+                            Color.White.copy(alpha = 0.85f)
                         }
                         if (framingMode == FramingMode.SEATED_UPPER_BODY) {
                             drawRoundRect(
@@ -246,14 +264,34 @@ fun CameraSetupScreen(
                     OutlinedButton(onClick = onSwitchLens) {
                         Text(if (selectedLens == CameraLens.FRONT) "Switch to Back Camera" else "Switch to Front Camera")
                     }
+                    val fpsLabel = if (cameraTelemetry.currentFps > 0.0) {
+                        val targetTag = cameraTelemetry.targetFpsRangeLabel?.let { " • AE $it" } ?: ""
+                        "%.1f FPS%s".format(cameraTelemetry.currentFps, targetTag)
+                    } else {
+                        "Measuring FPS..."
+                    }
                     Text(
-                        text = if (cameraTelemetry.currentFps > 0.0) {
-                            "%.1f FPS".format(cameraTelemetry.currentFps)
+                        text = fpsLabel,
+                        color = if (cameraTelemetry.lowFpsWarning) {
+                            MaterialTheme.colorScheme.error
                         } else {
-                            "Measuring FPS..."
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         style = MaterialTheme.typography.bodySmall,
                     )
+                }
+
+                if (cameraTelemetry.lowFpsWarning) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    ) {
+                        Text(
+                            text = "Camera feed is below 25 FPS (%.1f FPS). Dim indoor lighting causes camera exposure to slow down even on 60Hz/60fps phones. Add bright front light so Presage keeps >=25 FPS.".format(cameraTelemetry.currentFps),
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
                 }
 
                 Card(
@@ -266,9 +304,9 @@ fun CameraSetupScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         val title = if (framingMode == FramingMode.SEATED_UPPER_BODY) {
-                            "Seated Chest & Face Framing (MediaPipe)"
+                            "Seated Face & Chest Checklist (MediaPipe)"
                         } else {
-                            "Full-Body Framing (MediaPipe)"
+                            "Full-Body Framing Checklist (MediaPipe)"
                         }
                         Text(title, style = MaterialTheme.typography.titleMedium)
                         Text(framingCheck.statusMessage, style = MaterialTheme.typography.bodyMedium)
@@ -303,22 +341,22 @@ fun CameraSetupScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text("Breathing Sensor Readiness (Presage)", style = MaterialTheme.typography.titleMedium)
+                        Text("Presage Sensor Readiness", style = MaterialTheme.typography.titleMedium)
                         val presageNote = when {
                             !presageSnapshot.credentialsConfigured ->
-                                "Presage credentials not configured. You can still run pose coaching; vitals will show unavailable."
+                                "Presage credentials not configured. Posture coaching stays active; readings will show unavailable."
                             presageSnapshot.validationHint != null ->
-                                "Presage status: ${presageSnapshot.validationHint}"
+                                "Presage guidance: ${presageSnapshot.validationHint}"
                             else ->
                                 if (framingMode == FramingMode.SEATED_UPPER_BODY) {
-                                    "Seated chest-visible framing works well for Presage breathing & pulse when you sit still and avoid covering your face."
+                                    "Ready for stationary seated capture when face & upper chest stay clear (30s breathing, 12s pulse, >=25 FPS camera stream)."
                                 } else {
-                                    "Full-body distance may be too far for face/chest breathing capture. If unavailable during poses, use the still recovery check afterward."
+                                    "Presage is typically unavailable at full-body distance. Posture coaching continues normally; take the still recovery check afterward if desired."
                                 }
                         }
                         Text(presageNote, style = MaterialTheme.typography.bodySmall)
                         Text(
-                            "Lighting tip: Use even front lighting; avoid windows or bright lights behind you.",
+                            "Lighting tip: Face even front light and keep camera steady so exposure stays >=25–30 FPS.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -333,9 +371,9 @@ fun CameraSetupScreen(
                     Text(
                         if (framingCheck.allRequiredVisible) {
                             if (framingMode == FramingMode.SEATED_UPPER_BODY) {
-                                "Face & chest ready — Continue to Briefing"
+                                "Face & chest ready — Continue"
                             } else {
-                                "Full body ready — Continue to Briefing"
+                                "Full body ready — Continue"
                             }
                         } else {
                             "Continue to Session Briefing"

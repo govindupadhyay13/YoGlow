@@ -54,14 +54,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import yoglow.yogaassistant.core.camera.CameraTelemetry
 import yoglow.yogaassistant.domain.pose.CueStatus
 import yoglow.yogaassistant.domain.pose.PoseFrame
 import yoglow.yogaassistant.domain.session.SessionState
 import yoglow.yogaassistant.domain.vitals.BreathingPacingDirection
+import yoglow.yogaassistant.domain.vitals.VitalMetric
 import yoglow.yogaassistant.domain.vitals.VitalValidity
 import yoglow.yogaassistant.domain.yoga.SessionPlan
 import yoglow.yogaassistant.integration.presage.PresageStatusSnapshot
 import yoglow.yogaassistant.integration.voice.VoiceListeningState
+import java.text.DateFormat
+import java.util.Date
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -196,6 +200,7 @@ fun SessionBriefingScreen(
 fun LiveSessionScreen(
     uiState: LiveSessionUiState,
     poseFrame: PoseFrame?,
+    cameraTelemetry: CameraTelemetry,
     presageState: PresageStatusSnapshot,
     voiceListeningState: VoiceListeningState,
     voiceEnabled: Boolean,
@@ -271,7 +276,7 @@ fun LiveSessionScreen(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // Top overlay bar: Pose header, timer, voice mute
+            // Top overlay bar: Pose header, timer, FPS & voice/mic toggles
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -281,7 +286,7 @@ fun LiveSessionScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = Color(0xCC1B2621),
+                    color = Color(0xD9281D18),
                 ) {
                     Row(
                         modifier = Modifier
@@ -292,18 +297,27 @@ fun LiveSessionScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = currentStep?.let { "${it.pose.sanskritName} • ${it.pose.englishName}" } ?: "Session",
-                                color = Color.White,
+                                text = currentStep?.let { "${it.pose.sanskritName} • ${it.pose.englishName}" } ?: "Guided Practice",
+                                color = Color(0xFFFDF3E9),
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             val timerLabel = when (uiState.session.state) {
-                                SessionState.TRANSITIONING -> "Get ready: ${uiState.transitionRemainingSec}s"
-                                SessionState.POSE_HOLD -> "Hold gently: ${uiState.poseTimerRemainingSec}s"
+                                SessionState.TRANSITIONING -> "Ready in ${uiState.transitionRemainingSec}s — take your posture"
+                                SessionState.POSE_HOLD -> "Time remaining: ${uiState.poseTimerRemainingSec}s"
                                 SessionState.PAUSED -> "Paused"
-                                SessionState.APP_BACKGROUND -> "Stopped while app was in background"
+                                SessionState.APP_BACKGROUND -> "Paused while app was in background"
                                 else -> uiState.session.state.name
                             }
-                            Text(text = timerLabel, color = Color(0xFFD8E6DF), style = MaterialTheme.typography.bodyMedium)
+                            val fpsBadge = if (cameraTelemetry.currentFps > 0.0) {
+                                " • %.0f FPS".format(cameraTelemetry.currentFps)
+                            } else {
+                                ""
+                            }
+                            Text(
+                                text = "$timerLabel$fpsBadge",
+                                color = if (cameraTelemetry.lowFpsWarning) Color(0xFFF6BD60) else Color(0xFFE8D8CA),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
                         Row {
                             IconButton(
@@ -332,7 +346,7 @@ fun LiveSessionScreen(
                             IconButton(onClick = onToggleVoice) {
                                 Icon(
                                     imageVector = if (voiceEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                                    contentDescription = if (voiceEnabled) "Mute voice guidance" else "Enable voice guidance",
+                                    contentDescription = if (voiceEnabled) "Mute" else "Unmute",
                                     tint = Color.White,
                                 )
                             }
@@ -340,23 +354,58 @@ fun LiveSessionScreen(
                     }
                 }
 
-                // Presage status pill (strictly truthful; never fake)
+                // Trustworthy Presage Breathing & Pulse Panel (Collecting / Valid / Stale / Unavailable)
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xBF1C2420),
+                    color = Color(0xCC281D18),
                 ) {
                     val breathing = presageState.breathing
                     val pulse = presageState.pulse
+                    val isFpsError = presageState.errorCode == "FRAME_RATE_TOO_LOW" ||
+                        presageState.errorCode == "SUSTAINED_LOW_FRAME_RATE" ||
+                        cameraTelemetry.lowFpsWarning
                     val vitalsLine = when {
-                        !uiState.measureVitalsDuringPoses -> "Presage: standby during movement (still recovery check afterward)"
-                        !presageState.credentialsConfigured -> "Presage: unavailable (API key/OAuth not set)"
-                        presageState.errorMessage != null -> "Presage: unavailable (${presageState.errorMessage})"
-                        else -> {
-                            val bText = if (breathing.validity == VitalValidity.VALID && breathing.validSample != null) {
-                                "Breathing: ${breathing.validSample.value.roundToInt()} br/min (conf ${breathing.validSample.confidence})"
-                            } else {
-                                "Breathing: ${breathing.statusReason}"
+                        !uiState.measureVitalsDuringPoses ->
+                            "Breathing sensor: Standby during full-body flow (posture guidance active; optional recovery check follows)."
+                        !presageState.credentialsConfigured ->
+                            "Breathing sensor [Unavailable]: API key or OAuth not set. Posture coaching continues."
+                        presageState.errorMessage != null -> buildString {
+                            append("Breathing sensor [Unavailable]: A reliable reading isn't available right now. You can continue your practice.")
+                            append("\nDetail: ${presageState.errorMessage}")
+                            if (isFpsError) {
+                                append("\nFix FPS (<25): Face bright even light so camera shutter stays at 30 FPS.")
                             }
+                        }
+                        else -> {
+                            val bLine = when (breathing.validity) {
+                                VitalValidity.VALID -> {
+                                    val s = breathing.validSample
+                                    if (s != null) {
+                                        val ageSec = (breathing.sampleAgeMs ?: 0L) / 1000L
+                                        val ts = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(s.receivedAtEpochMs))
+                                        "Breathing [Valid]: ${s.value.roundToInt()} br/min (conf ${s.confidence} • ${ageSec}s ago at $ts)"
+                                    } else {
+                                        "Breathing [Unavailable]: Waiting for valid emission."
+                                    }
+                                }
+                                VitalValidity.COLLECTING -> {
+                                    val remSec = ((VitalMetric.BREATHING_RATE.analysisWindowMs - breathing.elapsedCaptureMs + 999L) / 1000L)
+                                        .coerceAtLeast(1L)
+                                    "Breathing [Collecting]: Stay still and breathe naturally (${remSec}s left in 30s window)."
+                                }
+                                VitalValidity.STALE -> {
+                                    val s = breathing.validSample
+                                    val ageSec = (breathing.sampleAgeMs ?: 0L) / 1000L
+                                    if (s != null) {
+                                        "Breathing [Stale]: Last valid ${s.value.roundToInt()} br/min (${ageSec}s ago) — waiting for new emission."
+                                    } else {
+                                        "Breathing [Stale]: Reading aged out — waiting for new valid Presage sample."
+                                    }
+                                }
+                                VitalValidity.UNAVAILABLE ->
+                                    "Breathing [Unavailable]: A reliable breathing reading isn't available right now. You can continue your practice."
+                            }
+
                             val avg = presageState.breathingAverage
                             val sync = uiState.breathingSyncAdvice
                             val avgLine = if (avg.averageRateBpm != null && avg.averageCycleSeconds != null) {
@@ -365,48 +414,67 @@ fun LiveSessionScreen(
                                 val paceLabel = when (sync?.direction) {
                                     BreathingPacingDirection.SLOW_DOWN -> "Slow down gently"
                                     BreathingPacingDirection.INCREASE_PACE -> "Increase pace gently"
-                                    BreathingPacingDirection.ON_TARGET -> "Synced with pose"
-                                    else -> "Synced"
+                                    BreathingPacingDirection.ON_TARGET -> "Within pace band"
+                                    else -> "Waiting for baseline"
                                 }
                                 val targetRange = sync?.let { "${it.targetMinBpm.toInt()}–${it.targetMaxBpm.toInt()} br/min" } ?: ""
-                                "\nAvg: $avgRounded br/min (${cycleRounded}s/breath) • Target $targetRange • $paceLabel"
+                                "\nRolling avg: $avgRounded br/min (${cycleRounded}s/breath) • App heuristic band $targetRange • $paceLabel"
                             } else {
                                 ""
                             }
-                            val pText = if (pulse.validity == VitalValidity.VALID && pulse.validSample != null) {
-                                "Pulse: ${pulse.validSample.value.roundToInt()} bpm (conf ${pulse.validSample.confidence})"
-                            } else {
-                                "Pulse: ${pulse.statusReason}"
+
+                            val pLine = when (pulse.validity) {
+                                VitalValidity.VALID -> {
+                                    val s = pulse.validSample
+                                    if (s != null) {
+                                        val ageSec = (pulse.sampleAgeMs ?: 0L) / 1000L
+                                        "Pulse [Valid • 12s window]: ${s.value.roundToInt()} bpm (conf ${s.confidence} • ${ageSec}s ago)"
+                                    } else {
+                                        "Pulse [Unavailable]: Waiting for valid sample."
+                                    }
+                                }
+                                VitalValidity.COLLECTING ->
+                                    "Pulse [Collecting • 12s window]: ${pulse.statusReason}"
+                                VitalValidity.STALE ->
+                                    "Pulse [Stale]: ${pulse.statusReason}"
+                                VitalValidity.UNAVAILABLE ->
+                                    "Pulse [Unavailable]: ${pulse.statusReason}"
                             }
-                            val hintLine = presageState.validationHint?.let { "\nGuide: $it" } ?: ""
-                            "$bText$avgLine\n$pText$hintLine"
+
+                            val hintLine = presageState.validationHint?.let { "\nSensor guide: $it" } ?: ""
+                            val fpsWarningLine = if (isFpsError) {
+                                "\nCamera FPS below 25: Increase room/front light so exposure stays fast."
+                            } else {
+                                ""
+                            }
+                            "$bLine$avgLine\n$pLine$hintLine$fpsWarningLine"
                         }
                     }
                     Text(
                         text = vitalsLine,
-                        color = Color(0xFFF7F5F0),
+                        color = Color(0xFFFDF3E9),
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     )
                 }
 
-                // App voice command & listening status pill
+                // Spoken instructor cue indicator
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xB31C2420),
+                    color = Color(0xBF281D18),
                 ) {
                     val coachLine = uiState.lastCoachPrompt?.let { "Coach: \"$it\"" }
-                        ?: "Coach: ${if (voiceEnabled) "Active spoken cues" else "Muted"}"
+                        ?: "Coach: ${if (voiceEnabled) "Spoken coaching active" else "Muted"}"
                     Text(
                         text = coachLine,
-                        color = Color(0xFFE9F5EC),
+                        color = Color(0xFFFCE2CE),
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
             }
 
-            // Bottom coaching panel
+            // Bottom live instructor card: Single clear cue + Ready / Adjust / Hold / Cannot assess
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -416,7 +484,7 @@ fun LiveSessionScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = Color(0xDD1C2420),
+                    color = Color(0xE6281D18),
                 ) {
                     Column(
                         modifier = Modifier
@@ -425,25 +493,54 @@ fun LiveSessionScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         val assessment = uiState.latestAssessment
-                        val badge = when (assessment?.cueStatus) {
-                            CueStatus.GOOD_VISIBILITY -> "Good visibility"
-                            CueStatus.ADJUST_GENTLY -> "Adjust gently"
-                            CueStatus.CANNOT_ASSESS, null -> "Cannot assess angle"
+                        val isTransitioning = uiState.session.state == SessionState.TRANSITIONING
+                        val stateLabel = when {
+                            isTransitioning -> "Ready"
+                            assessment?.cueStatus == CueStatus.GOOD_VISIBILITY -> "Hold"
+                            assessment?.cueStatus == CueStatus.ADJUST_GENTLY -> "Adjust"
+                            else -> "Cannot assess"
                         }
+                        val stateColor = when (stateLabel) {
+                            "Ready" -> Color(0xFFF6BD60)
+                            "Hold" -> Color(0xFF95D5B2)
+                            "Adjust" -> Color(0xFFFFB076)
+                            else -> Color(0xFFE5989B)
+                        }
+                        val primaryMessage = when {
+                            isTransitioning ->
+                                currentStep?.pose?.spokenStepCommand ?: "Take your position smoothly."
+                            assessment?.cueStatus == CueStatus.CANNOT_ASSESS || assessment == null ->
+                                assessment?.primaryCue
+                                    ?: "I can't assess this angle yet. Adjust your position so your body is visible."
+                            else ->
+                                assessment.primaryCue
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stateLabel,
+                                color = stateColor,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            if (stateLabel == "Hold") {
+                                Text(
+                                    text = "Within alignment heuristic",
+                                    color = Color(0xFFD9C7B8),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+
                         Text(
-                            text = badge,
-                            color = when (assessment?.cueStatus) {
-                                CueStatus.GOOD_VISIBILITY -> Color(0xFF95D5B2)
-                                CueStatus.ADJUST_GENTLY -> Color(0xFFF6BD60)
-                                else -> Color(0xFFE0AFA0)
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                        Text(
-                            text = assessment?.primaryCue ?: currentStep?.pose?.shortDescription.orEmpty(),
-                            color = Color.White,
+                            text = primaryMessage,
+                            color = Color(0xFFFDF3E9),
                             style = MaterialTheme.typography.bodyLarge,
                         )
+
                         val activeTip = uiState.currentImprovementTip.ifBlank {
                             currentStep?.pose?.coachingTips?.firstOrNull().orEmpty()
                         }
@@ -455,26 +552,26 @@ fun LiveSessionScreen(
                             ) {
                                 Text(
                                     text = "Tip: $activeTip",
-                                    color = Color(0xFFBDE0CE),
+                                    color = Color(0xFFFCE2CE),
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.weight(1f),
                                 )
                                 TextButton(onClick = onRequestNextTip) {
-                                    Text("Next tip", color = Color(0xFF95D5B2))
+                                    Text("Next tip", color = Color(0xFFFFB076))
                                 }
                             }
                         }
                         if (hasPhysicalConsiderations && currentStep != null) {
                             Text(
                                 text = currentStep.pose.gentleConsiderationNote,
-                                color = Color(0xFFD8E6DF),
+                                color = Color(0xFFE8D8CA),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
                         if (nextStep != null) {
                             Text(
                                 text = "Next: ${nextStep.pose.sanskritName} (${nextStep.pose.englishName})",
-                                color = Color(0xFFB7C9C0),
+                                color = Color(0xFFD2BFB0),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -498,9 +595,9 @@ fun LiveSessionScreen(
                         onClick = onSkipPose,
                         modifier = Modifier
                             .weight(1f)
-                            .background(Color(0xBBFFFFFF), RoundedCornerShape(24.dp)),
+                            .background(Color(0xDDFDF3E9), RoundedCornerShape(24.dp)),
                     ) {
-                        Text("Skip Pose")
+                        Text("Skip")
                     }
                     OutlinedButton(
                         onClick = {
@@ -508,7 +605,7 @@ fun LiveSessionScreen(
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .background(Color(0xBBFFFFFF), RoundedCornerShape(24.dp)),
+                            .background(Color(0xDDFDF3E9), RoundedCornerShape(24.dp)),
                     ) {
                         Text(if (uiState.session.state == SessionState.PAUSED) "Resume" else "Pause")
                     }

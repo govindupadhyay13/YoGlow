@@ -62,7 +62,7 @@ fun HomeScreen(
     val greeting = if (profile.displayName.isNotBlank()) {
         "Welcome back, ${profile.displayName}"
     } else {
-        "Mindful Practice"
+        "Your Personal Yoga Instructor"
     }
 
     Scaffold(
@@ -98,52 +98,84 @@ fun HomeScreen(
                 .padding(padding)
                 .padding(20.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(greeting, style = MaterialTheme.typography.headlineMedium)
             Text(
-                text = "Seated stillness & pranayama (chest visible for Presage breathing & pulse) plus standing/mat pose guidance.",
+                text = "A video can demonstrate a pose. YoGlow observes your alignment, coaches with voice cues, and adapts breathing guidance from valid Presage measurements.",
                 style = MaterialTheme.typography.bodyMedium,
             )
 
-            Button(
-                onClick = { onStartSession(SessionFocusMode.SEATED_BREATH_AND_STILLNESS) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(60.dp),
+            // Primary hero action per Product Restructure blueprint
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                ),
             ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                Text("  Seated Stillness & Breathwork (Chest Visible)")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Guided Practice", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Choose full-body posture coaching or seated breathwork with face & upper chest in view. General wellness guidance only.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Button(
+                        onClick = { onStartSession(SessionFocusMode.SEATED_BREATH_AND_STILLNESS) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp),
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null)
+                        Text("  Start a guided practice")
+                    }
+                }
             }
 
-            OutlinedButton(
+            PracticeModeCard(
+                title = "Full-body yoga",
+                durationAndScope = "~3–5 min • 5 standing & mat poses",
+                framingRequirement = "Framing: Step back until your full body is visible from head to feet.",
+                presageExpectation = "Presage breathing is usually unavailable at full-body distance. Posture coaching runs throughout, with an optional closer still recovery check afterward.",
+                buttonLabel = "Choose Full-body yoga",
                 onClick = { onStartSession(SessionFocusMode.STANDING_AND_MAT_FLOW) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-            ) {
-                Icon(Icons.Default.SelfImprovement, contentDescription = null)
-                Text("  Standing & Mat Flow (5 Full-Body Poses)")
-            }
+            )
 
-            OutlinedButton(
-                onClick = onOpenRecoveryCheck,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-            ) {
-                Icon(Icons.Default.FavoriteBorder, contentDescription = null)
-                Text("  Quick Still Breathing & Pulse Check (Presage)")
-            }
+            PracticeModeCard(
+                title = "Seated yoga & breathwork",
+                durationAndScope = "~4–5 min • 6 seated stillness & pranayama practices",
+                framingRequirement = "Framing: Move closer so your face and upper chest stay in view while sitting still.",
+                presageExpectation = "Stationary face & chest framing supports Presage breathing (30s minimum window) and pulse (12s minimum window) when lighting & stillness allow.",
+                buttonLabel = "Choose Seated yoga & breathwork",
+                onClick = { onStartSession(SessionFocusMode.SEATED_BREATH_AND_STILLNESS) },
+            )
 
-            OutlinedButton(
-                onClick = onOpenPoseLibrary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(Icons.Default.SelfImprovement, contentDescription = null)
-                Text("  Browse All ${YogaCatalog.allPoses.size} Poses & Breath Practices")
+                OutlinedButton(
+                    onClick = onOpenRecoveryCheck,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                ) {
+                    Icon(Icons.Default.FavoriteBorder, contentDescription = null)
+                    Text("  Still Breathing Check")
+                }
+                OutlinedButton(
+                    onClick = onOpenPoseLibrary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                ) {
+                    Icon(Icons.Default.SelfImprovement, contentDescription = null)
+                    Text("  All ${YogaCatalog.allPoses.size} Poses")
+                }
             }
 
             if (!consent.cameraProcessingConsent) {
@@ -153,7 +185,7 @@ fun HomeScreen(
                     ),
                 ) {
                     Text(
-                        text = "Camera processing consent is currently off. You can review all ${YogaCatalog.allPoses.size} pose cards anytime or enable camera consent when starting a guided session.",
+                        text = "Camera processing consent is currently off. Browse all ${YogaCatalog.allPoses.size} practices anytime or grant consent when starting a guided practice.",
                         modifier = Modifier.padding(14.dp),
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -171,13 +203,13 @@ fun HomeScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text("Last Session Summary", style = MaterialTheme.typography.titleMedium)
+                    Text("Recent Practice Overview", style = MaterialTheme.typography.titleMedium)
                     if (latestSession == null) {
                         Text(
                             text = if (consent.localHistoryConsent) {
                                 "No completed local sessions yet."
                             } else {
-                                "Local history storage is currently off (can be enabled in Settings)."
+                                "Local history storage is off (optional toggle in Settings)."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                         )
@@ -195,7 +227,7 @@ fun HomeScreen(
                             )
                         } else {
                             Text(
-                                "Breathing reading: ${latestSession.vitalsUnavailableReason ?: "Not measured in this session"}",
+                                "Breathing status: ${latestSession.vitalsUnavailableReason ?: "Not measured in this session"}",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -210,6 +242,50 @@ fun HomeScreen(
                 ) {
                     Text("Debug: Launch Phase 1 Presage Spike")
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PracticeModeCard(
+    title: String,
+    durationAndScope: String,
+    framingRequirement: String,
+    presageExpectation: String,
+    buttonLabel: String,
+    onClick: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = durationAndScope,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(framingRequirement, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = presageExpectation,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = onClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+            ) {
+                Text(buttonLabel)
             }
         }
     }
@@ -241,11 +317,11 @@ fun PoseLibraryScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Difficulty labels reflect general beginner-friendly guidance, not clinical assessment. Skip any pose or breath practice that does not feel comfortable.",
+                text = "General exercise guidance only, not clinical assessment. Skip any pose or breath practice that feels uncomfortable.",
                 style = MaterialTheme.typography.bodySmall,
             )
             Text(
-                text = "Seated Stillness & Breathwork (Chest Visible • Presage-Ready)",
+                text = "Seated Yoga & Breathwork (Face & Chest Visible)",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -254,7 +330,7 @@ fun PoseLibraryScreen(
             }
 
             Text(
-                text = "Standing & Mat Poses (Full-Body Camera)",
+                text = "Full-Body Standing & Mat Poses",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(top = 6.dp),
@@ -284,13 +360,13 @@ private fun PoseLibraryCard(pose: YogaPose) {
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                "${pose.difficultyLabel} • Default hold ~${pose.defaultHoldSeconds}s",
+                "${pose.difficultyLabel} • ~${pose.defaultHoldSeconds}s • App heuristic pace: ${pose.targetMinBpm.toInt()}–${pose.targetMaxBpm.toInt()} br/min",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
             Text(pose.shortDescription, style = MaterialTheme.typography.bodyMedium)
             Text(
-                "Camera setup: ${pose.cameraOrientationTip}",
+                "Framing: ${pose.cameraOrientationTip}",
                 style = MaterialTheme.typography.bodySmall,
             )
             Text(

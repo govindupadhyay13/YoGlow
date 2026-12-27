@@ -9,41 +9,43 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val WarmOffWhite = Color(0xFFF7F5F0)
-val SoftCreamSurface = Color(0xFFEEEAE0)
-val DeepForest = Color(0xFF1B4332)
-val MutedSage = Color(0xFF52796F)
-val SoftSageContainer = Color(0xFFD8E6DF)
-val WarmSand = Color(0xFFE6DEC8)
-val CharcoalInk = Color(0xFF1C2420)
-val MutedSlate = Color(0xFF4F5D55)
-val CalmAmber = Color(0xFF9C6615)
-val CalmAmberBg = Color(0xFFF9EED7)
-val GentleCoral = Color(0xFF9E3A2F)
-val GentleCoralBg = Color(0xFFF8E2DF)
+// YoGlow warm orange & cream identity paired with calm neutral measurement surfaces
+val WarmCreamCanvas = Color(0xFFFDF3E9)
+val SoftCreamSurface = Color(0xFFF5E8DA)
+val WarmOrangePrimary = Color(0xFFD95D1E)
+val SoftPeachContainer = Color(0xFFFCE2CE)
+val WarmOchreSecondary = Color(0xFF8C5327)
+val WarmSandContainer = Color(0xFFEDE0D1)
+val EspressoInk = Color(0xFF281D18)
+val WarmTaupe = Color(0xFF645349)
+val CalmSageAccent = Color(0xFF2D6A4F)
+val CalmAmber = Color(0xFF9C5B12)
+val CalmAmberBg = Color(0xFFFAECD8)
+val GentleCoral = Color(0xFFA2362B)
+val GentleCoralBg = Color(0xFFF9E1DD)
 
-private val YogaLightColorScheme = lightColorScheme(
-    primary = DeepForest,
+private val YoGlowLightColorScheme = lightColorScheme(
+    primary = WarmOrangePrimary,
     onPrimary = Color.White,
-    primaryContainer = SoftSageContainer,
-    onPrimaryContainer = DeepForest,
-    secondary = MutedSage,
+    primaryContainer = SoftPeachContainer,
+    onPrimaryContainer = Color(0xFF4A1D06),
+    secondary = WarmOchreSecondary,
     onSecondary = Color.White,
-    secondaryContainer = WarmSand,
-    onSecondaryContainer = CharcoalInk,
-    background = WarmOffWhite,
-    onBackground = CharcoalInk,
-    surface = WarmOffWhite,
-    onSurface = CharcoalInk,
+    secondaryContainer = WarmSandContainer,
+    onSecondaryContainer = EspressoInk,
+    background = WarmCreamCanvas,
+    onBackground = EspressoInk,
+    surface = WarmCreamCanvas,
+    onSurface = EspressoInk,
     surfaceVariant = SoftCreamSurface,
-    onSurfaceVariant = MutedSlate,
+    onSurfaceVariant = WarmTaupe,
     error = GentleCoral,
     onError = Color.White,
     errorContainer = GentleCoralBg,
     onErrorContainer = GentleCoral,
 )
 
-private val YogaTypography = Typography(
+private val YoGlowTypography = Typography(
     headlineMedium = TextStyle(
         fontSize = 26.sp,
         lineHeight = 32.sp,
@@ -78,8 +80,8 @@ private val YogaTypography = Typography(
 @Composable
 fun YogaAssistantTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = YogaLightColorScheme,
-        typography = YogaTypography,
+        colorScheme = YoGlowLightColorScheme,
+        typography = YoGlowTypography,
         content = content,
     )
 }

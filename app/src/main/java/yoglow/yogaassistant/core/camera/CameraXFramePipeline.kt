@@ -3,12 +3,23 @@ package yoglow.yogaassistant.core.camera
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
+import android.os.SystemClock
 import android.util.Log
+import android.util.Range
+import android.util.Size
 import android.view.Surface
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -26,10 +37,10 @@ import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 /**
- * Single CameraX pipeline fanning out the original full, uncropped YUV_420_888 frame to:
- *  1) Presage SmartSpectra CustomInput (when active)
- *  2) MediaPipe Pose Landmarker (throttled when idle)
- * Preserves ImageProxy ownership: closed strictly after both consumers complete.
+ * Single CameraX pipeline fanning out full, uncropped YUV_420_888 frames to:
+ *  1) Presage SmartSpectra CustomInput (at locked >= 25-30 FPS target via Camera2Interop)
+ *  2) MediaPipe Pose Landmarker (throttled so YUV->Bitmap conversion never starves Presage cadence)
+ * Preserves ImageProxy ownership: closed strictly after active consumers finish.
  */
 class CameraXFramePipeline(
     private val context: Context,
@@ -40,6 +51,9 @@ class CameraXFramePipeline(
     private companion object {
         const val TAG = "CameraXFramePipeline"
         const val MIN_ROI_DIMENSION_PX = 160
+        const val POSE_INTERVAL_WITH_PRESAGE_MS = 110L // ~9 Hz: keeps serial worker free for 30 FPS Presage
+        const val POSE_INTERVAL_POSE_ONLY_MS = 45L     // ~22 Hz during framing & non-Presage flow
+        val TARGET_ANALYSIS_SIZE = Size(720, 1280)
     }
 
     private val serialExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
@@ -59,6 +73,12 @@ class CameraXFramePipeline(
 
     @Volatile
     private var activeLens: CameraLens = CameraLens.FRONT
+
+    @Volatile
+    private var lastPoseSampleMs: Long = 0L
+
+    @Volatile
+    private var activeFpsRangeLabel: String? = null
 
     private val _cameraTelemetry = MutableStateFlow(CameraTelemetry())
     override val cameraTelemetry: StateFlow<CameraTelemetry> = _cameraTelemetry.asStateFlow()
@@ -88,6 +108,7 @@ class CameraXFramePipeline(
         )
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
     private fun bindUseCases(
         provider: ProcessCameraProvider,
         lifecycleOwner: LifecycleOwner,
@@ -96,23 +117,54 @@ class CameraXFramePipeline(
     ) {
         provider.unbindAll()
         fpsMeter.reset()
+        lastPoseSampleMs = 0L
 
         val selector = when (lens) {
             CameraLens.FRONT -> CameraSelector.DEFAULT_FRONT_CAMERA
             CameraLens.BACK -> CameraSelector.DEFAULT_BACK_CAMERA
         }
 
+        val optimalFpsRange = resolveTargetFpsRange(provider, selector)
+        activeFpsRangeLabel = optimalFpsRange?.toString()
+        Log.i(TAG, "Binding $lens camera with AE target FPS range: ${activeFpsRangeLabel ?: "default"}")
+
+        val resolutionSelector = ResolutionSelector.Builder()
+            .setResolutionStrategy(
+                ResolutionStrategy(
+                    TARGET_ANALYSIS_SIZE,
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                ),
+            )
+            .build()
+
         val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
-        val previewUseCase = Preview.Builder()
+        val previewBuilder = Preview.Builder()
+            .setResolutionSelector(resolutionSelector)
             .setTargetRotation(rotation)
+        if (optimalFpsRange != null) {
+            Camera2Interop.Extender(previewBuilder).setCaptureRequestOption(
+                CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+                optimalFpsRange,
+            )
+        }
+        val previewUseCase = previewBuilder
             .build()
             .also { it.surfaceProvider = previewView.surfaceProvider }
 
-        val analysisUseCase = ImageAnalysis.Builder()
+        val analysisBuilder = ImageAnalysis.Builder()
+            .setResolutionSelector(resolutionSelector)
             .setTargetRotation(rotation)
+            .setOutputImageRotationEnabled(true)
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-            .build()
+            .setImageQueueDepth(6)
+        if (optimalFpsRange != null) {
+            Camera2Interop.Extender(analysisBuilder).setCaptureRequestOption(
+                CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+                optimalFpsRange,
+            )
+        }
+        val analysisUseCase = analysisBuilder.build()
 
         poseAnalyzer.initialize()
 
@@ -126,8 +178,28 @@ class CameraXFramePipeline(
         _cameraTelemetry.value = CameraTelemetry(
             active = true,
             lens = lens,
+            targetFpsRangeLabel = activeFpsRangeLabel,
             lastError = null,
         )
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun resolveTargetFpsRange(
+        provider: ProcessCameraProvider,
+        selector: CameraSelector,
+    ): Range<Int>? {
+        val camInfo = runCatching {
+            selector.filter(provider.availableCameraInfos).firstOrNull()
+        }.getOrNull() ?: return Range(30, 30)
+
+        val rawRanges = runCatching {
+            Camera2CameraInfo.from(camInfo)
+                .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+        }.getOrNull() ?: return Range(30, 30)
+
+        val bounds = rawRanges.map { FpsBounds(it.lower, it.upper) }
+        val chosen = CameraFpsRangeSelector.selectOptimalRange(bounds)
+        return chosen?.let { Range(it.lower, it.upper) }
     }
 
     private fun processFrame(imageProxy: ImageProxy) {
@@ -136,13 +208,22 @@ class CameraXFramePipeline(
             val (fps, lowFps) = fpsMeter.recordFrame(timestampNs)
             val isMirrored = activeLens == CameraLens.FRONT
 
-            if (forwardFramesToPresage) {
-                if (!experimentalRoiMode) {
-                    vitalsProvider.submitFullCameraFrame(imageProxy)
-                }
+            if (forwardFramesToPresage && !experimentalRoiMode) {
+                vitalsProvider.submitFullCameraFrame(imageProxy)
             }
 
-            if (!poseAnalyzer.isBusy() || (forwardFramesToPresage && experimentalRoiMode)) {
+            val nowUptimeMs = SystemClock.uptimeMillis()
+            val poseIntervalMs = if (forwardFramesToPresage) {
+                POSE_INTERVAL_WITH_PRESAGE_MS
+            } else {
+                POSE_INTERVAL_POSE_ONLY_MS
+            }
+            val shouldSamplePose =
+                (!poseAnalyzer.isBusy() && (nowUptimeMs - lastPoseSampleMs) >= poseIntervalMs) ||
+                    (forwardFramesToPresage && experimentalRoiMode)
+
+            if (shouldSamplePose) {
+                lastPoseSampleMs = nowUptimeMs
                 val upright = toUprightBitmap(imageProxy, mirrorX = isMirrored)
                 if (upright != null) {
                     _cameraTelemetry.value = _cameraTelemetry.value.copy(
@@ -150,6 +231,7 @@ class CameraXFramePipeline(
                         lens = activeLens,
                         currentFps = fps,
                         lowFpsWarning = lowFps,
+                        targetFpsRangeLabel = activeFpsRangeLabel,
                         frameWidth = upright.width,
                         frameHeight = upright.height,
                     )
@@ -161,7 +243,7 @@ class CameraXFramePipeline(
                     if (!poseAnalyzer.isBusy()) {
                         poseAnalyzer.analyzeBitmap(
                             bitmap = upright,
-                            timestampMs = android.os.SystemClock.uptimeMillis(),
+                            timestampMs = nowUptimeMs,
                             mirrored = isMirrored,
                         )
                     }
@@ -173,6 +255,9 @@ class CameraXFramePipeline(
                     lens = activeLens,
                     currentFps = fps,
                     lowFpsWarning = lowFps,
+                    targetFpsRangeLabel = activeFpsRangeLabel,
+                    frameWidth = imageProxy.width,
+                    frameHeight = imageProxy.height,
                 )
             }
         } catch (t: Throwable) {
