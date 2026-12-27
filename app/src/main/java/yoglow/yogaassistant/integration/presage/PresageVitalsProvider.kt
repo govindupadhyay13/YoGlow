@@ -35,6 +35,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import kotlin.math.roundToInt
@@ -121,6 +123,7 @@ class PresageVitalsProvider(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val lifecycleMutex = Mutex()
     private val sdk: SmartSpectraSdk by lazy { SmartSpectraSdk.shared }
     private val debouncer = ValidationHintDebouncer()
     private val breathingAverageTracker = BreathingAverageTracker(rollingWindowMs = 30_000L)
@@ -198,65 +201,81 @@ class PresageVitalsProvider(
         mode: PresageInputMode,
         previewView: PreviewView?,
         useFrontCamera: Boolean,
-    ): Boolean = withContext(Dispatchers.Main.immediate) {
-        val configured = hasCredentialsConfigured()
-        if (!configured) {
-            _state.value = _state.value.copy(
-                credentialsConfigured = false,
-                isCaptureActive = false,
-                errorCode = "CREDENTIALS_MISSING",
-                errorMessage = "Presage API key or OAuth config not set. Pose guidance remains available.",
-            )
-            return@withContext false
-        }
-
-        ensureObserversBound()
-        stopInternal()
-
-        resetLiveReadings()
-        if (BuildConfig.SMARTSPECTRA_API_KEY.isNotBlank()) {
-            sdk.config.apiKey = BuildConfig.SMARTSPECTRA_API_KEY
-        }
-        sdk.config.enableTelemetry = telemetryOptIn
-        sdk.config.imageOutputEnabled = false
-        sdk.config.requestedMetrics =
-            SmartSpectraConfig.breathingMetrics + SmartSpectraConfig.cardioMetrics
-
-        when (mode) {
-            PresageInputMode.CUSTOM_SHARED_CAMERA -> {
-                sdk.config.previewSurfaceProvider = null
+    ): Boolean = lifecycleMutex.withLock {
+        withContext(Dispatchers.Main.immediate) {
+            val configured = hasCredentialsConfigured()
+            if (!configured) {
+                _state.value = _state.value.copy(
+                    credentialsConfigured = false,
+                    isCaptureActive = false,
+                    errorCode = "CREDENTIALS_MISSING",
+                    errorMessage = "Presage API key or OAuth config not set. Pose guidance remains available.",
+                )
+                return@withContext false
             }
-            PresageInputMode.DEDICATED_STILL_CAMERA -> {
-                customInputHandle = null
-                sdk.config.previewSurfaceProvider = previewView?.surfaceProvider
+
+            ensureObserversBound()
+            stopInternal()
+
+            resetLiveReadings()
+            if (BuildConfig.SMARTSPECTRA_API_KEY.isNotBlank()) {
+                sdk.config.apiKey = BuildConfig.SMARTSPECTRA_API_KEY
             }
-        }
+            sdk.config.enableTelemetry = telemetryOptIn
+            sdk.config.imageOutputEnabled = false
+            sdk.config.requestedMetrics =
+                SmartSpectraConfig.breathingMetrics + SmartSpectraConfig.cardioMetrics
 
-        lastSubmittedTimestampUs = -1L
-        captureStartedRealtimeMs = 0L
-
-        return@withContext try {
             when (mode) {
                 PresageInputMode.CUSTOM_SHARED_CAMERA -> {
-                    customInputHandle = sdk.useCustomInput(FrameTransform.NONE)
+                    sdk.config.previewSurfaceProvider = null
                 }
                 PresageInputMode.DEDICATED_STILL_CAMERA -> {
-                    sdk.useCamera(if (useFrontCamera) CameraSelection.Front else CameraSelection.Back)
+                    customInputHandle = null
+                    sdk.config.previewSurfaceProvider = previewView?.surfaceProvider
                 }
             }
-            sdk.start()
-            startTicker()
-            true
-        } catch (t: Throwable) {
-            Log.e(TAG, "SmartSpectra start() failed", t)
-            customInputHandle = null
-            _state.value = _state.value.copy(
-                isCaptureActive = false,
-                errorCode = "START_FAILED",
-                errorMessage = t.message ?: "Unable to start Presage SmartSpectra",
-            )
-            false
+
+            lastSubmittedTimestampUs = -1L
+            captureStartedRealtimeMs = 0L
+
+            return@withContext try {
+                selectAndStartInputLocked(mode, useFrontCamera)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Initial SmartSpectra start failed (${t.message}); resetting SDK and retrying once")
+                runCatching { sdk.reset() }
+                awaitIdleStatus()
+                try {
+                    selectAndStartInputLocked(mode, useFrontCamera)
+                } catch (retryError: Throwable) {
+                    Log.e(TAG, "SmartSpectra start() failed after reset", retryError)
+                    customInputHandle = null
+                    _state.value = _state.value.copy(
+                        isCaptureActive = false,
+                        errorCode = "START_FAILED",
+                        errorMessage = retryError.message ?: "Unable to start Presage SmartSpectra",
+                    )
+                    false
+                }
+            }
         }
+    }
+
+    private suspend fun selectAndStartInputLocked(
+        mode: PresageInputMode,
+        useFrontCamera: Boolean,
+    ): Boolean {
+        when (mode) {
+            PresageInputMode.CUSTOM_SHARED_CAMERA -> {
+                customInputHandle = sdk.useCustomInput(FrameTransform.NONE)
+            }
+            PresageInputMode.DEDICATED_STILL_CAMERA -> {
+                sdk.useCamera(if (useFrontCamera) CameraSelection.Front else CameraSelection.Back)
+            }
+        }
+        sdk.start()
+        startTicker()
+        return true
     }
 
     /**
@@ -325,8 +344,10 @@ class PresageVitalsProvider(
         }
     }
 
-    override suspend fun stop() = withContext(Dispatchers.Main.immediate) {
-        stopInternal()
+    override suspend fun stop() = lifecycleMutex.withLock {
+        withContext(Dispatchers.Main.immediate) {
+            stopInternal()
+        }
     }
 
     override fun clearError() {
@@ -346,21 +367,38 @@ class PresageVitalsProvider(
             ProcessingStatus.STOPPING,
             -> {
                 runCatching { sdk.stop() }
-                var waitedMs = 0L
-                while (waitedMs < 2_500L &&
-                    sdk.processingStatus.value in setOf(
-                        ProcessingStatus.RUNNING,
-                        ProcessingStatus.STARTING,
-                        ProcessingStatus.STOPPING,
-                    )
-                ) {
-                    delay(25L)
-                    waitedMs += 25L
+                awaitIdleStatus()
+                if (sdk.processingStatus.value != ProcessingStatus.IDLE) {
+                    runCatching { sdk.reset() }
+                    awaitIdleStatus()
                 }
+            }
+            ProcessingStatus.ERROR -> {
+                // ERROR stays non-IDLE until reset(), which otherwise throws INVALID_STATE on next useCustomInput/useCamera.
+                runCatching { sdk.reset() }
+                awaitIdleStatus()
             }
             else -> Unit
         }
         recomputeDisplayStates(isCaptureActive = false)
+    }
+
+    private suspend fun awaitIdleStatus(timeoutMs: Long = 2_500L) {
+        var waitedMs = 0L
+        while (waitedMs < timeoutMs &&
+            sdk.processingStatus.value in setOf(
+                ProcessingStatus.RUNNING,
+                ProcessingStatus.STARTING,
+                ProcessingStatus.STOPPING,
+                ProcessingStatus.ERROR,
+            )
+        ) {
+            if (sdk.processingStatus.value == ProcessingStatus.ERROR) {
+                runCatching { sdk.reset() }
+            }
+            delay(25L)
+            waitedMs += 25L
+        }
     }
 
     private fun ensureObserversBound() {

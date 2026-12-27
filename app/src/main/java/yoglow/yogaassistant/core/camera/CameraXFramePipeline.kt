@@ -57,7 +57,7 @@ class CameraXFramePipeline(
         const val MAX_STREAM_SHORT_EDGE_PX = 1080
         const val POSE_WARMUP_MS = 2_500L
         const val POSE_INTERVAL_DURING_WARMUP_MS = 220L
-        const val POSE_INTERVAL_WITH_PRESAGE_MS = 140L
+        const val POSE_INTERVAL_WITH_PRESAGE_MS = 200L // ~5 Hz: keeps CPU/gralloc light during 1080p Presage capture
         const val POSE_INTERVAL_POSE_ONLY_MS = 55L
         const val POSE_BITMAP_SCALE = 0.5f
         val TARGET_1080P_SIZE = Size(1920, 1080)

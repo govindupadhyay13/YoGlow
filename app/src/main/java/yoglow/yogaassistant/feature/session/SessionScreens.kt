@@ -410,7 +410,7 @@ fun LiveSessionScreen(
                                     }
                                 }
                                 VitalValidity.UNAVAILABLE ->
-                                    "Breathing [Unavailable]: A reliable breathing reading isn't available right now. You can continue your practice."
+                                    "Breathing [Unavailable]: A reliable breathing reading isn't available right now (${breathing.statusReason})."
                             }
 
                             val avg = presageState.breathingAverage
