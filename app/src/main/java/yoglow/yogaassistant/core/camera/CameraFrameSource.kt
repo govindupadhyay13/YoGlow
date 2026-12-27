@@ -34,11 +34,12 @@ object CameraFpsRangeSelector {
 
     fun selectOptimalRange(
         available: List<FpsBounds>,
-        preferredFps: Int = 30,
+        preferredFps: Int = 60,
         minimumSustainedFps: Int = 25,
     ): FpsBounds? {
         if (available.isEmpty()) return null
 
+        // 1. Prefer a range supporting preferredFps (60 fps for 1080p hardware) with the highest lower bound.
         val containingTarget = available.filter { it.lower <= preferredFps && it.upper >= preferredFps }
         if (containingTarget.isNotEmpty()) {
             return containingTarget.maxWithOrNull(
@@ -46,9 +47,18 @@ object CameraFpsRangeSelector {
             )
         }
 
+        // 2. Otherwise prefer ranges where minimum FPS never dips below 25 FPS (e.g., [30, 30]).
         val sustainedHigh = available.filter { it.lower >= minimumSustainedFps }
         if (sustainedHigh.isNotEmpty()) {
-            return sustainedHigh.minWithOrNull(
+            return sustainedHigh.maxWithOrNull(
+                compareBy<FpsBounds> { it.upper }.thenBy { it.lower },
+            )
+        }
+
+        // 3. Otherwise among ranges reaching >= 25 FPS ceiling, pick highest lower bound (e.g., [24, 30]).
+        val ceilingHigh = available.filter { it.upper >= minimumSustainedFps }
+        if (ceilingHigh.isNotEmpty()) {
+            return ceilingHigh.maxWithOrNull(
                 compareBy<FpsBounds> { it.lower }.thenBy { it.upper },
             )
         }

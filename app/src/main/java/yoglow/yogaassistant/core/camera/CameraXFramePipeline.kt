@@ -18,6 +18,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -37,10 +38,11 @@ import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 /**
- * Single CameraX pipeline fanning out full, uncropped YUV_420_888 frames to:
- *  1) Presage SmartSpectra CustomInput (at locked >= 25-30 FPS target via Camera2Interop)
- *  2) MediaPipe Pose Landmarker (throttled so YUV->Bitmap conversion never starves Presage cadence)
- * Preserves ImageProxy ownership: closed strictly after active consumers finish.
+ * Single CameraX pipeline targeting 1080p (strictly capped <= 1920x1080, never 4K) and up to 60 FPS
+ * (preferring [60, 60] when hardware supports it, otherwise [30, 30]) to fan out uncropped
+ * YUV_420_888 frames to:
+ *  1) Presage SmartSpectra CustomInput on [serialExecutor] with minimal per-frame latency
+ *  2) MediaPipe Pose Landmarker throttled & rotated off-critical-path on [poseExecutor]
  */
 class CameraXFramePipeline(
     private val context: Context,
@@ -51,15 +53,21 @@ class CameraXFramePipeline(
     private companion object {
         const val TAG = "CameraXFramePipeline"
         const val MIN_ROI_DIMENSION_PX = 160
+        const val MAX_STREAM_LONG_EDGE_PX = 1920
+        const val MAX_STREAM_SHORT_EDGE_PX = 1080
         const val POSE_WARMUP_MS = 2_500L
-        const val POSE_INTERVAL_DURING_WARMUP_MS = 200L // ~5 Hz while 3A + Presage initialize
-        const val POSE_INTERVAL_WITH_PRESAGE_MS = 110L   // ~9 Hz: keeps serial worker free for 30 FPS Presage
-        const val POSE_INTERVAL_POSE_ONLY_MS = 45L       // ~22 Hz during framing & non-Presage flow
-        val TARGET_ANALYSIS_SIZE = Size(720, 1280)
+        const val POSE_INTERVAL_DURING_WARMUP_MS = 220L
+        const val POSE_INTERVAL_WITH_PRESAGE_MS = 140L
+        const val POSE_INTERVAL_POSE_ONLY_MS = 55L
+        const val POSE_BITMAP_SCALE = 0.5f
+        val TARGET_1080P_SIZE = Size(1920, 1080)
     }
 
     private val serialExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "YogaCameraSerialWorker")
+    }
+    private val poseExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "YogaPoseBitmapWorker")
     }
     private val fpsMeter = FpsMeter()
 
@@ -84,6 +92,9 @@ class CameraXFramePipeline(
 
     @Volatile
     private var activeFpsRangeLabel: String? = null
+
+    @Volatile
+    private var loggedFrameDimensions: Boolean = false
 
     private val _cameraTelemetry = MutableStateFlow(CameraTelemetry())
     override val cameraTelemetry: StateFlow<CameraTelemetry> = _cameraTelemetry.asStateFlow()
@@ -123,6 +134,7 @@ class CameraXFramePipeline(
         provider.unbindAll()
         fpsMeter.reset()
         lastPoseSampleMs = 0L
+        loggedFrameDimensions = false
         pipelineStartedUptimeMs = SystemClock.uptimeMillis()
 
         val selector = when (lens) {
@@ -132,15 +144,28 @@ class CameraXFramePipeline(
 
         val optimalFpsRange = resolveTargetFpsRange(provider, selector)
         activeFpsRangeLabel = optimalFpsRange?.toString()
-        Log.i(TAG, "Binding $lens camera with AE target FPS range: ${activeFpsRangeLabel ?: "default"}")
+        Log.i(TAG, "Binding $lens camera with target <=1080p stream and AE FPS range: ${activeFpsRangeLabel ?: "default"}")
 
+        // Strictly cap resolution at 1080p (never 4K) and prefer 16:9 1920x1080 for 60 FPS hardware headroom.
         val resolutionSelector = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
             .setResolutionStrategy(
                 ResolutionStrategy(
-                    TARGET_ANALYSIS_SIZE,
-                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                    TARGET_1080P_SIZE,
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
                 ),
             )
+            .setResolutionFilter { supportedSizes, _ ->
+                val capped = supportedSizes.filter { size ->
+                    maxOf(size.width, size.height) <= MAX_STREAM_LONG_EDGE_PX &&
+                        minOf(size.width, size.height) <= MAX_STREAM_SHORT_EDGE_PX
+                }
+                val pool = capped.ifEmpty { supportedSizes }
+                pool.sortedWith(
+                    compareByDescending<Size> { it.width * it.height == 1920 * 1080 }
+                        .thenByDescending { it.width * it.height },
+                )
+            }
             .build()
 
         val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
@@ -172,7 +197,7 @@ class CameraXFramePipeline(
         }
         val analysisUseCase = analysisBuilder.build()
 
-        serialExecutor.execute { poseAnalyzer.initialize() }
+        poseExecutor.execute { poseAnalyzer.initialize() }
 
         analysisUseCase.setAnalyzer(serialExecutor) { imageProxy ->
             processFrame(imageProxy)
@@ -204,7 +229,7 @@ class CameraXFramePipeline(
         }.getOrNull() ?: return Range(30, 30)
 
         val bounds = rawRanges.map { FpsBounds(it.lower, it.upper) }
-        val chosen = CameraFpsRangeSelector.selectOptimalRange(bounds)
+        val chosen = CameraFpsRangeSelector.selectOptimalRange(bounds, preferredFps = 60)
         return chosen?.let { Range(it.lower, it.upper) }
     }
 
@@ -213,6 +238,14 @@ class CameraXFramePipeline(
             val timestampNs = imageProxy.imageInfo.timestamp
             val (fps, lowFps) = fpsMeter.recordFrame(timestampNs)
             val isMirrored = activeLens == CameraLens.FRONT
+
+            if (!loggedFrameDimensions) {
+                loggedFrameDimensions = true
+                Log.i(
+                    TAG,
+                    "Active ImageAnalysis stream: ${imageProxy.width}x${imageProxy.height} rot=${imageProxy.imageInfo.rotationDegrees} AE=${activeFpsRangeLabel ?: "default"}",
+                )
+            }
 
             if (forwardFramesToPresage && !experimentalRoiMode) {
                 vitalsProvider.submitFullCameraFrame(imageProxy)
@@ -229,43 +262,33 @@ class CameraXFramePipeline(
                 (!poseAnalyzer.isBusy() && (nowUptimeMs - lastPoseSampleMs) >= poseIntervalMs) ||
                     (forwardFramesToPresage && experimentalRoiMode)
 
+            _cameraTelemetry.value = _cameraTelemetry.value.copy(
+                active = true,
+                lens = activeLens,
+                currentFps = fps,
+                lowFpsWarning = lowFps,
+                targetFpsRangeLabel = activeFpsRangeLabel,
+                frameWidth = imageProxy.width,
+                frameHeight = imageProxy.height,
+            )
+
             if (shouldSamplePose) {
                 lastPoseSampleMs = nowUptimeMs
-                val upright = toUprightBitmap(imageProxy, mirrorX = isMirrored)
-                if (upright != null) {
-                    _cameraTelemetry.value = _cameraTelemetry.value.copy(
-                        active = true,
-                        lens = activeLens,
-                        currentFps = fps,
-                        lowFpsWarning = lowFps,
-                        targetFpsRangeLabel = activeFpsRangeLabel,
-                        frameWidth = upright.width,
-                        frameHeight = upright.height,
-                    )
-
-                    if (forwardFramesToPresage && experimentalRoiMode) {
-                        submitExperimentalFaceChestRoi(upright, timestampNs / 1_000L)
-                    }
-
-                    if (!poseAnalyzer.isBusy()) {
-                        poseAnalyzer.analyzeBitmap(
-                            bitmap = upright,
+                val rotation = imageProxy.imageInfo.rotationDegrees
+                val base = runCatching { imageProxy.toBitmap() }.getOrNull()
+                if (base != null) {
+                    val runRoi = forwardFramesToPresage && experimentalRoiMode
+                    poseExecutor.execute {
+                        dispatchPoseBitmap(
+                            base = base,
+                            rotationDegrees = rotation,
+                            mirrorX = isMirrored,
+                            timestampNs = timestampNs,
                             timestampMs = nowUptimeMs,
-                            mirrored = isMirrored,
+                            runExperimentalRoi = runRoi,
                         )
                     }
-                    upright.recycle()
                 }
-            } else {
-                _cameraTelemetry.value = _cameraTelemetry.value.copy(
-                    active = true,
-                    lens = activeLens,
-                    currentFps = fps,
-                    lowFpsWarning = lowFps,
-                    targetFpsRangeLabel = activeFpsRangeLabel,
-                    frameWidth = imageProxy.width,
-                    frameHeight = imageProxy.height,
-                )
             }
         } catch (t: Throwable) {
             Log.e(TAG, "Frame processing failed", t)
@@ -277,18 +300,49 @@ class CameraXFramePipeline(
         }
     }
 
-    private fun toUprightBitmap(imageProxy: ImageProxy, mirrorX: Boolean): Bitmap? {
-        val base = runCatching { imageProxy.toBitmap() }.getOrNull() ?: return null
-        val rotation = imageProxy.imageInfo.rotationDegrees
-        if (rotation == 0 && !mirrorX) return base
+    private fun dispatchPoseBitmap(
+        base: Bitmap,
+        rotationDegrees: Int,
+        mirrorX: Boolean,
+        timestampNs: Long,
+        timestampMs: Long,
+        runExperimentalRoi: Boolean,
+    ) {
+        var transformed: Bitmap? = null
+        try {
+            val upright = if (rotationDegrees == 0 && !mirrorX && POSE_BITMAP_SCALE == 1f) {
+                base
+            } else {
+                val matrix = Matrix().apply {
+                    if (rotationDegrees != 0) postRotate(rotationDegrees.toFloat())
+                    val scaleX = if (mirrorX) -POSE_BITMAP_SCALE else POSE_BITMAP_SCALE
+                    postScale(scaleX, POSE_BITMAP_SCALE)
+                }
+                Bitmap.createBitmap(base, 0, 0, base.width, base.height, matrix, true).also {
+                    transformed = it
+                }
+            }
 
-        val matrix = Matrix().apply {
-            if (rotation != 0) postRotate(rotation.toFloat())
-            if (mirrorX) postScale(-1f, 1f)
+            if (runExperimentalRoi) {
+                submitExperimentalFaceChestRoi(upright, timestampNs / 1_000L)
+            }
+            if (!poseAnalyzer.isBusy()) {
+                poseAnalyzer.analyzeBitmap(
+                    bitmap = upright,
+                    timestampMs = timestampMs,
+                    mirrored = mirrorX,
+                )
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Pose bitmap worker error: ${t.message}")
+        } finally {
+            if (transformed != null && transformed !== base) {
+                transformed?.recycle()
+            }
+            if (!base.isRecycled) {
+                base.recycle()
+            }
         }
-        val transformed = Bitmap.createBitmap(base, 0, 0, base.width, base.height, matrix, true)
-        if (transformed !== base) base.recycle()
-        return transformed
     }
 
     /**
@@ -339,5 +393,6 @@ class CameraXFramePipeline(
         stopCamera()
         poseAnalyzer.close()
         serialExecutor.shutdown()
+        poseExecutor.shutdown()
     }
 }

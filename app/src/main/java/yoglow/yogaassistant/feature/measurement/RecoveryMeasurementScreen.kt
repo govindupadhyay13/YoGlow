@@ -208,6 +208,7 @@ fun RecoveryMeasurementScreen(
             VitalMetricCard(
                 title = "Breathing Rate (30s minimum window)",
                 displayState = presageState.breathing,
+                isStartingSdk = presageState.processingState == "STARTING",
             )
 
             val avg = presageState.breathingAverage
@@ -240,6 +241,7 @@ fun RecoveryMeasurementScreen(
             VitalMetricCard(
                 title = "Pulse Rate (12s minimum window)",
                 displayState = presageState.pulse,
+                isStartingSdk = presageState.processingState == "STARTING",
             )
 
             if (presageState.latestChestWaveform.size >= 2) {
@@ -277,6 +279,7 @@ fun RecoveryMeasurementScreen(
 private fun VitalMetricCard(
     title: String,
     displayState: VitalDisplayState,
+    isStartingSdk: Boolean = false,
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -287,7 +290,12 @@ private fun VitalMetricCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            val stateLabel = when (displayState.validity) {
+            val effectiveValidity = if (isStartingSdk && displayState.validity == VitalValidity.UNAVAILABLE) {
+                VitalValidity.COLLECTING
+            } else {
+                displayState.validity
+            }
+            val stateLabel = when (effectiveValidity) {
                 VitalValidity.COLLECTING -> "Collecting"
                 VitalValidity.VALID -> "Valid"
                 VitalValidity.STALE -> "Stale"
@@ -295,7 +303,7 @@ private fun VitalMetricCard(
             }
             Text("$title • [$stateLabel]", style = MaterialTheme.typography.titleSmall)
 
-            val valueText = when (displayState.validity) {
+            val valueText = when (effectiveValidity) {
                 VitalValidity.VALID -> {
                     val sample = displayState.validSample
                     if (sample != null) "${sample.value.roundToInt()} ${sample.unit}" else "--"
@@ -309,7 +317,7 @@ private fun VitalMetricCard(
 
             Text(valueText, style = MaterialTheme.typography.headlineMedium)
 
-            if (displayState.validity == VitalValidity.COLLECTING && displayState.elapsedCaptureMs > 0L) {
+            if (effectiveValidity == VitalValidity.COLLECTING && displayState.elapsedCaptureMs > 0L) {
                 val progress = (displayState.elapsedCaptureMs.toFloat() / displayState.metric.analysisWindowMs.toFloat())
                     .coerceIn(0f, 1f)
                 LinearProgressIndicator(
@@ -318,11 +326,17 @@ private fun VitalMetricCard(
                 )
             }
 
-            val friendlyStatus = when (displayState.validity) {
-                VitalValidity.COLLECTING -> "Measuring. Stay still and breathe naturally. (${displayState.statusReason})"
-                VitalValidity.VALID -> "Measurement available (${displayState.statusReason})"
-                VitalValidity.STALE -> displayState.statusReason
-                VitalValidity.UNAVAILABLE -> "A reliable reading isn't available right now. (${displayState.statusReason})"
+            val friendlyStatus = when {
+                isStartingSdk && displayState.validity == VitalValidity.UNAVAILABLE ->
+                    "Starting Presage sensor & authenticating — sit still in even front light..."
+                effectiveValidity == VitalValidity.COLLECTING ->
+                    "Measuring. Stay still and breathe naturally. (${displayState.statusReason})"
+                effectiveValidity == VitalValidity.VALID ->
+                    "Measurement available (${displayState.statusReason})"
+                effectiveValidity == VitalValidity.STALE ->
+                    displayState.statusReason
+                else ->
+                    "A reliable reading isn't available right now. (${displayState.statusReason})"
             }
             Text(friendlyStatus, style = MaterialTheme.typography.bodyMedium)
 

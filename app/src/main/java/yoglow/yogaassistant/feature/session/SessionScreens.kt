@@ -309,7 +309,12 @@ fun LiveSessionScreen(
                                 else -> uiState.session.state.name
                             }
                             val fpsBadge = if (cameraTelemetry.currentFps > 0.0) {
-                                " • %.0f FPS".format(cameraTelemetry.currentFps)
+                                val resTag = if (cameraTelemetry.frameWidth > 0 && cameraTelemetry.frameHeight > 0) {
+                                    "${cameraTelemetry.frameWidth}x${cameraTelemetry.frameHeight} • "
+                                } else {
+                                    ""
+                                }
+                                " • $resTag%.0f FPS".format(cameraTelemetry.currentFps)
                             } else {
                                 ""
                             }
@@ -373,9 +378,11 @@ fun LiveSessionScreen(
                             append("Breathing sensor [Unavailable]: A reliable reading isn't available right now. You can continue your practice.")
                             append("\nDetail: ${presageState.errorMessage}")
                             if (isFpsError) {
-                                append("\nFix FPS (<25): Face bright even light so camera shutter stays at 30 FPS.")
+                                append("\nFix FPS (<25): Face bright even light so camera shutter stays fast.")
                             }
                         }
+                        presageState.processingState == "STARTING" ->
+                            "Breathing [Collecting]: Starting Presage sensor & authenticating (keep face and upper chest clear)..."
                         else -> {
                             val bLine = when (breathing.validity) {
                                 VitalValidity.VALID -> {

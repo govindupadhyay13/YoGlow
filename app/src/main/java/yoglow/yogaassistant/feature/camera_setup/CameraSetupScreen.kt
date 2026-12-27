@@ -265,8 +265,13 @@ fun CameraSetupScreen(
                         Text(if (selectedLens == CameraLens.FRONT) "Switch to Back Camera" else "Switch to Front Camera")
                     }
                     val fpsLabel = if (cameraTelemetry.currentFps > 0.0) {
+                        val resTag = if (cameraTelemetry.frameWidth > 0 && cameraTelemetry.frameHeight > 0) {
+                            "${cameraTelemetry.frameWidth}x${cameraTelemetry.frameHeight} • "
+                        } else {
+                            ""
+                        }
                         val targetTag = cameraTelemetry.targetFpsRangeLabel?.let { " • AE $it" } ?: ""
-                        "%.1f FPS%s".format(cameraTelemetry.currentFps, targetTag)
+                        "$resTag%.1f FPS%s".format(cameraTelemetry.currentFps, targetTag)
                     } else {
                         "Measuring FPS..."
                     }

@@ -8,7 +8,7 @@ import org.junit.Test
 class CameraFpsRangeSelectorTest {
 
     @Test
-    fun `prefers fixed 30 fps over variable indoor ranges on motorola device`() {
+    fun `prefers 60 fps on 1080p back camera when supported`() {
         val available = listOf(
             FpsBounds(10, 10),
             FpsBounds(10, 15),
@@ -18,6 +18,21 @@ class CameraFpsRangeSelectorTest {
             FpsBounds(24, 30),
             FpsBounds(30, 30),
             FpsBounds(60, 60),
+        )
+        val chosen = CameraFpsRangeSelector.selectOptimalRange(available)
+        assertEquals(FpsBounds(60, 60), chosen)
+    }
+
+    @Test
+    fun `prefers fixed 30 fps on front camera when 60 fps is not advertised`() {
+        val available = listOf(
+            FpsBounds(10, 10),
+            FpsBounds(7, 15),
+            FpsBounds(20, 20),
+            FpsBounds(5, 24),
+            FpsBounds(5, 30),
+            FpsBounds(24, 30),
+            FpsBounds(30, 30),
         )
         val chosen = CameraFpsRangeSelector.selectOptimalRange(available)
         assertEquals(FpsBounds(30, 30), chosen)
@@ -47,10 +62,9 @@ class CameraFpsRangeSelectorTest {
     }
 
     @Test
-    fun `fps meter ignores transient startup jitter and passes steady 30 fps`() {
+    fun `fps meter ignores transient startup jitter and passes steady 60 fps`() {
         val meter = FpsMeter()
         var ts = 1_000_000_000L
-        // Initial 5 startup frames slow (10 FPS equivalent) during 3A warmup should not pollute steady window
         repeat(5) {
             ts += 100_000_000L
             val (_, warn) = meter.recordFrame(ts)
@@ -58,10 +72,10 @@ class CameraFpsRangeSelectorTest {
         }
         var lastPair = 0.0 to false
         repeat(80) {
-            ts += 33_333_333L // ~30 FPS
+            ts += 16_666_666L // ~60 FPS
             lastPair = meter.recordFrame(ts)
         }
         assertFalse(lastPair.second)
-        assertTrue(lastPair.first >= 28.0)
+        assertTrue(lastPair.first >= 55.0)
     }
 }

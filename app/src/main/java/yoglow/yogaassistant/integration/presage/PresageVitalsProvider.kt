@@ -369,6 +369,7 @@ class PresageVitalsProvider(
 
         sdk.processingStatus.observeForever { status ->
             val current = status ?: ProcessingStatus.IDLE
+            Log.i(TAG, "Presage processingStatus -> $current")
             val isRunning = current == ProcessingStatus.RUNNING
             if (isRunning && captureStartedRealtimeMs == 0L) {
                 captureStartedRealtimeMs = clock.elapsedRealtimeMs()
@@ -386,6 +387,7 @@ class PresageVitalsProvider(
             val now = clock.elapsedRealtimeMs()
             val emitted = debouncer.accept(status?.code?.name, status?.hint, now)
             if (emitted != null) {
+                Log.d(TAG, "Presage validation -> ${emitted.first}: ${emitted.second}")
                 _state.value = _state.value.copy(
                     validationCode = emitted.first,
                     validationHint = emitted.second,
@@ -395,6 +397,7 @@ class PresageVitalsProvider(
 
         sdk.error.observeForever { err ->
             if (err != null) {
+                Log.w(TAG, "Presage error -> ${err.code.name}: ${err.message}")
                 _state.value = _state.value.copy(
                     isCaptureActive = false,
                     errorCode = err.code.name,
@@ -409,6 +412,7 @@ class PresageVitalsProvider(
                 val nowEpoch = clock.epochMs()
                 if (metrics.hasBreathing()) {
                     metrics.breathing.rateList.lastOrNull()?.let { sample ->
+                        Log.d(TAG, "Presage breathing emission: val=${sample.value} conf=${sample.confidence} stable=${sample.stable}")
                         rawBreathingValue = sample.value.toDouble()
                         rawBreathingConf = sample.confidence.roundToInt()
                         rawBreathingStable = sample.stable
