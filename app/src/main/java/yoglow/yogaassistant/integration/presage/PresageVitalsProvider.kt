@@ -225,12 +225,10 @@ class PresageVitalsProvider(
         when (mode) {
             PresageInputMode.CUSTOM_SHARED_CAMERA -> {
                 sdk.config.previewSurfaceProvider = null
-                customInputHandle = sdk.useCustomInput(FrameTransform.NONE)
             }
             PresageInputMode.DEDICATED_STILL_CAMERA -> {
                 customInputHandle = null
                 sdk.config.previewSurfaceProvider = previewView?.surfaceProvider
-                sdk.useCamera(if (useFrontCamera) CameraSelection.Front else CameraSelection.Back)
             }
         }
 
@@ -238,11 +236,20 @@ class PresageVitalsProvider(
         captureStartedRealtimeMs = 0L
 
         return@withContext try {
+            when (mode) {
+                PresageInputMode.CUSTOM_SHARED_CAMERA -> {
+                    customInputHandle = sdk.useCustomInput(FrameTransform.NONE)
+                }
+                PresageInputMode.DEDICATED_STILL_CAMERA -> {
+                    sdk.useCamera(if (useFrontCamera) CameraSelection.Front else CameraSelection.Back)
+                }
+            }
             sdk.start()
             startTicker()
             true
         } catch (t: Throwable) {
             Log.e(TAG, "SmartSpectra start() failed", t)
+            customInputHandle = null
             _state.value = _state.value.copy(
                 isCaptureActive = false,
                 errorCode = "START_FAILED",
@@ -329,6 +336,7 @@ class PresageVitalsProvider(
     private suspend fun stopInternal() {
         tickerJob?.cancel()
         tickerJob = null
+        customInputHandle = null
         captureStartedRealtimeMs = 0L
         lastSubmittedTimestampUs = -1L
         debouncer.reset()
@@ -336,7 +344,20 @@ class PresageVitalsProvider(
             ProcessingStatus.RUNNING,
             ProcessingStatus.STARTING,
             ProcessingStatus.STOPPING,
-            -> runCatching { sdk.stop() }
+            -> {
+                runCatching { sdk.stop() }
+                var waitedMs = 0L
+                while (waitedMs < 2_500L &&
+                    sdk.processingStatus.value in setOf(
+                        ProcessingStatus.RUNNING,
+                        ProcessingStatus.STARTING,
+                        ProcessingStatus.STOPPING,
+                    )
+                ) {
+                    delay(25L)
+                    waitedMs += 25L
+                }
+            }
             else -> Unit
         }
         recomputeDisplayStates(isCaptureActive = false)

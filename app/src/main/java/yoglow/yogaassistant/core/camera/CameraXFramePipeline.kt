@@ -51,8 +51,10 @@ class CameraXFramePipeline(
     private companion object {
         const val TAG = "CameraXFramePipeline"
         const val MIN_ROI_DIMENSION_PX = 160
-        const val POSE_INTERVAL_WITH_PRESAGE_MS = 110L // ~9 Hz: keeps serial worker free for 30 FPS Presage
-        const val POSE_INTERVAL_POSE_ONLY_MS = 45L     // ~22 Hz during framing & non-Presage flow
+        const val POSE_WARMUP_MS = 2_500L
+        const val POSE_INTERVAL_DURING_WARMUP_MS = 200L // ~5 Hz while 3A + Presage initialize
+        const val POSE_INTERVAL_WITH_PRESAGE_MS = 110L   // ~9 Hz: keeps serial worker free for 30 FPS Presage
+        const val POSE_INTERVAL_POSE_ONLY_MS = 45L       // ~22 Hz during framing & non-Presage flow
         val TARGET_ANALYSIS_SIZE = Size(720, 1280)
     }
 
@@ -76,6 +78,9 @@ class CameraXFramePipeline(
 
     @Volatile
     private var lastPoseSampleMs: Long = 0L
+
+    @Volatile
+    private var pipelineStartedUptimeMs: Long = 0L
 
     @Volatile
     private var activeFpsRangeLabel: String? = null
@@ -118,6 +123,7 @@ class CameraXFramePipeline(
         provider.unbindAll()
         fpsMeter.reset()
         lastPoseSampleMs = 0L
+        pipelineStartedUptimeMs = SystemClock.uptimeMillis()
 
         val selector = when (lens) {
             CameraLens.FRONT -> CameraSelector.DEFAULT_FRONT_CAMERA
@@ -141,11 +147,11 @@ class CameraXFramePipeline(
         val previewBuilder = Preview.Builder()
             .setResolutionSelector(resolutionSelector)
             .setTargetRotation(rotation)
-        if (optimalFpsRange != null) {
-            Camera2Interop.Extender(previewBuilder).setCaptureRequestOption(
-                CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-                optimalFpsRange,
-            )
+        Camera2Interop.Extender(previewBuilder).apply {
+            setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            if (optimalFpsRange != null) {
+                setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, optimalFpsRange)
+            }
         }
         val previewUseCase = previewBuilder
             .build()
@@ -158,15 +164,15 @@ class CameraXFramePipeline(
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setImageQueueDepth(6)
-        if (optimalFpsRange != null) {
-            Camera2Interop.Extender(analysisBuilder).setCaptureRequestOption(
-                CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-                optimalFpsRange,
-            )
+        Camera2Interop.Extender(analysisBuilder).apply {
+            setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            if (optimalFpsRange != null) {
+                setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, optimalFpsRange)
+            }
         }
         val analysisUseCase = analysisBuilder.build()
 
-        poseAnalyzer.initialize()
+        serialExecutor.execute { poseAnalyzer.initialize() }
 
         analysisUseCase.setAnalyzer(serialExecutor) { imageProxy ->
             processFrame(imageProxy)
@@ -213,10 +219,11 @@ class CameraXFramePipeline(
             }
 
             val nowUptimeMs = SystemClock.uptimeMillis()
-            val poseIntervalMs = if (forwardFramesToPresage) {
-                POSE_INTERVAL_WITH_PRESAGE_MS
-            } else {
-                POSE_INTERVAL_POSE_ONLY_MS
+            val inStartupWarmup = (nowUptimeMs - pipelineStartedUptimeMs) < POSE_WARMUP_MS
+            val poseIntervalMs = when {
+                inStartupWarmup -> POSE_INTERVAL_DURING_WARMUP_MS
+                forwardFramesToPresage -> POSE_INTERVAL_WITH_PRESAGE_MS
+                else -> POSE_INTERVAL_POSE_ONLY_MS
             }
             val shouldSamplePose =
                 (!poseAnalyzer.isBusy() && (nowUptimeMs - lastPoseSampleMs) >= poseIntervalMs) ||

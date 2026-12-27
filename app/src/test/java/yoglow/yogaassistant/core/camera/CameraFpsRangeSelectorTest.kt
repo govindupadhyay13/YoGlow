@@ -35,11 +35,11 @@ class CameraFpsRangeSelectorTest {
     }
 
     @Test
-    fun `fps meter flags below 25 fps once sufficient frames arrive`() {
+    fun `fps meter flags sustained below 25 fps after warmup grace`() {
         val meter = FpsMeter()
         var ts = 1_000_000_000L
         var lastLow = false
-        repeat(20) {
+        repeat(90) {
             ts += 50_000_000L // 20 FPS (50 ms interval)
             lastLow = meter.recordFrame(ts).second
         }
@@ -47,11 +47,17 @@ class CameraFpsRangeSelectorTest {
     }
 
     @Test
-    fun `fps meter passes steady 30 fps without low warning`() {
+    fun `fps meter ignores transient startup jitter and passes steady 30 fps`() {
         val meter = FpsMeter()
         var ts = 1_000_000_000L
+        // Initial 5 startup frames slow (10 FPS equivalent) during 3A warmup should not pollute steady window
+        repeat(5) {
+            ts += 100_000_000L
+            val (_, warn) = meter.recordFrame(ts)
+            assertFalse(warn)
+        }
         var lastPair = 0.0 to false
-        repeat(20) {
+        repeat(80) {
             ts += 33_333_333L // ~30 FPS
             lastPair = meter.recordFrame(ts)
         }

@@ -39,8 +39,6 @@ object CameraFpsRangeSelector {
     ): FpsBounds? {
         if (available.isEmpty()) return null
 
-        // 1. Prefer a range containing preferredFps (30) with the highest lower bound
-        // (so [30, 30] beats [24, 30] beats [5, 30]), and smaller upper bound on ties.
         val containingTarget = available.filter { it.lower <= preferredFps && it.upper >= preferredFps }
         if (containingTarget.isNotEmpty()) {
             return containingTarget.maxWithOrNull(
@@ -48,8 +46,6 @@ object CameraFpsRangeSelector {
             )
         }
 
-        // 2. Otherwise prefer any range guaranteed >= minimumSustainedFps with lowest ceiling
-        // (avoid jumping to 60+ fps indoors if a closer range exists).
         val sustainedHigh = available.filter { it.lower >= minimumSustainedFps }
         if (sustainedHigh.isNotEmpty()) {
             return sustainedHigh.minWithOrNull(
@@ -57,7 +53,6 @@ object CameraFpsRangeSelector {
             )
         }
 
-        // 3. Fallback: pick range with highest upper then highest lower bound.
         return available.maxWithOrNull(
             compareBy<FpsBounds> { it.upper }.thenBy { it.lower },
         )
@@ -65,33 +60,49 @@ object CameraFpsRangeSelector {
 }
 
 /**
- * Rolling FPS estimator over a 2-second window. Never fabricates or clamps FPS upward.
+ * Rolling FPS estimator over a 2-second window.
+ * Ignores initial sensor/3A startup frames so HAL warmup does not pollute the rolling window
+ * or flash false low-FPS warnings during the first ~2.5 seconds of capture.
  */
 class FpsMeter(
     private val windowNs: Long = 2_000_000_000L,
     private val lowFpsThreshold: Double = 25.0,
+    private val warmupFramesToSkip: Int = 10,
+    private val minFramesForWarning: Int = 75,
 ) {
     private val timestampsNs = ArrayDeque<Long>()
+    private var totalFramesSeen: Int = 0
 
     @Synchronized
     fun recordFrame(timestampNs: Long): Pair<Double, Boolean> {
+        totalFramesSeen++
+        if (totalFramesSeen <= warmupFramesToSkip) {
+            // Keep only the last warmup frame so the first measured interval has a clean anchor.
+            if (totalFramesSeen == warmupFramesToSkip) {
+                timestampsNs.clear()
+                timestampsNs.addLast(timestampNs)
+            }
+            return 0.0 to false
+        }
+
         timestampsNs.addLast(timestampNs)
         val cutoff = timestampNs - windowNs
         while (timestampsNs.isNotEmpty() && timestampsNs.first() < cutoff) {
             timestampsNs.removeFirst()
         }
-        if (timestampsNs.size < 2) {
+        if (timestampsNs.size < 5) {
             return 0.0 to false
         }
         val spanNs = (timestampsNs.last() - timestampsNs.first()).coerceAtLeast(1L)
         val fps = ((timestampsNs.size - 1) * 1_000_000_000.0) / spanNs.toDouble()
-        val isLow = timestampsNs.size >= 15 && fps < lowFpsThreshold
+        val isLow = totalFramesSeen >= minFramesForWarning && timestampsNs.size >= 15 && fps < lowFpsThreshold
         return fps to isLow
     }
 
     @Synchronized
     fun reset() {
         timestampsNs.clear()
+        totalFramesSeen = 0
     }
 }
 
