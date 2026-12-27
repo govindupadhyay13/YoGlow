@@ -1,0 +1,17 @@
+*.iml
+.gradle/
+.kotlin/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.keystore
+*.jks
+*.docx
+IMPLEMENTATION_PLAN.md
+app/src/main/res/xml/presage_services.xml
+*.tmp

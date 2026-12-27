@@ -1,0 +1,7 @@
+# Copy this file to local.properties (which is gitignored) and fill in your local paths/secrets.
+# Android Studio normally writes sdk.dir automatically.
+# sdk.dir=C:\\Users\\<you>\\AppData\\Local\\Android\\Sdk
+
+# Optional for local debug builds using Presage SmartSpectra Option 1 (API Key).
+# Never commit real API keys. Release builds ignore this property and use OAuth (presage_services.xml).
+SMARTSPECTRA_API_KEY=

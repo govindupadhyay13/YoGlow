@@ -1,0 +1,108 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "bda2e2fb68f46061a9a102918549375f",
+    "entities": [
+      {
+        "tableName": "session_records",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `startedAtEpochMs` INTEGER NOT NULL, `endedAtEpochMs` INTEGER NOT NULL, `durationSeconds` INTEGER NOT NULL, `completedPosesCsv` TEXT NOT NULL, `skippedPosesCsv` TEXT NOT NULL, `notableCuesSummary` TEXT NOT NULL, `breathingRateValue` REAL, `breathingConfidence` INTEGER, `breathingTimestampEpochMs` INTEGER, `pulseRateValue` REAL, `pulseConfidence` INTEGER, `pulseTimestampEpochMs` INTEGER, `vitalsSource` TEXT NOT NULL, `vitalsUnavailableReason` TEXT)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startedAtEpochMs",
+            "columnName": "startedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endedAtEpochMs",
+            "columnName": "endedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "durationSeconds",
+            "columnName": "durationSeconds",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "completedPosesCsv",
+            "columnName": "completedPosesCsv",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "skippedPosesCsv",
+            "columnName": "skippedPosesCsv",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "notableCuesSummary",
+            "columnName": "notableCuesSummary",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "breathingRateValue",
+            "columnName": "breathingRateValue",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "breathingConfidence",
+            "columnName": "breathingConfidence",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "breathingTimestampEpochMs",
+            "columnName": "breathingTimestampEpochMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "pulseRateValue",
+            "columnName": "pulseRateValue",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "pulseConfidence",
+            "columnName": "pulseConfidence",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "pulseTimestampEpochMs",
+            "columnName": "pulseTimestampEpochMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "vitalsSource",
+            "columnName": "vitalsSource",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "vitalsUnavailableReason",
+            "columnName": "vitalsUnavailableReason",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'bda2e2fb68f46061a9a102918549375f')"
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YoGlow</string>
+    <string name="presage_spike_label">YoGlow • Phase 1 Presage Spike</string>
+    <string name="camera_permission_hint">Camera access is used to detect your body pose locally and, when enabled, run Presage SmartSpectra measurements.</string>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Template for Presage SmartSpectra Android OAuth (Option 2, recommended for Play Store release builds).
+  Copy to app/src/main/res/xml/presage_services.xml (gitignored) after registering your Application ID
+  and signing certificate SHA-256 in the Presage Developer Portal:
+  https://physiology.presagetech.com/auth/login -> Account -> OAuth Registration
+-->
+<resources xmlns:android="http://schemas.android.com/apk/res/android">
+    <string name="oauth_enabled">true</string>
+    <string name="client_id">REPLACE_WITH_CLIENT_ID</string>
+    <string name="sub">REPLACE_WITH_SUB</string>
+    <string name="config_version">1.0</string>
+</resources>
